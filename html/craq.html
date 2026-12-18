@@ -1,0 +1,176 @@
+﻿<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CRAQ · 三副本读写实验 | Mini-3FS</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#122e33;--green:#006b5d;--line:#cedcd8;--mute:#4b6569;--gold:#914407}
+body{margin:0;background:#f4f6f2;color:var(--ink);font:16px/1.7 system-ui,"Microsoft YaHei",sans-serif}
+main{width:min(1024px,94%);margin:auto;padding:24px 0 42px}
+header,.bar,.controls,.row,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,footer,.bar{justify-content:space-between}
+header{border-bottom:1px solid var(--line);padding-bottom:14px;letter-spacing:.08em}
+.brand{display:flex;gap:9px;align-items:center;font:700 18px monospace}
+small,footer,.hint{color:var(--mute);font-size:14px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(27px,4vw,44px);line-height:1.3;margin:26px 0 9px;letter-spacing:-.03em;text-wrap:balance}
+h1 span,a,.step{color:var(--green)}
+h2{font-size:20px}
+.lab{border:1px solid var(--line);background:white;border-radius:18px;margin:22px 0;padding:clamp(12px,3vw,28px);box-shadow:0 5px 20px #1f463208}
+button{cursor:pointer;font:inherit;color:inherit;border:1px solid var(--line);border-radius:9px;padding:7px 13px;background:white;min-height:42px}
+button:hover:enabled{border-color:var(--green);background:#eff9f4}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,a:focus-visible{outline:3px solid #2756c1;outline-offset:3px}
+button.primary,button.primary:hover:enabled{background:var(--green);color:white;border-color:var(--green)}
+.controls{gap:6px;font-size:14px}
+.track{display:grid;grid-template-columns:repeat(6,1fr);margin:16px 0 6px;gap:5px}
+.track button{border:none;border-top:4px solid var(--line);border-radius:2px;font-size:14px;color:var(--mute);padding:6px 0}
+.track .past{border-color:#7eb6a6}
+.track [aria-current=step]{font-weight:bold;background:#e3f4ed;color:var(--green);border-color:var(--green)}
+.scene{display:grid;grid-template-columns:1fr 12% 1fr 12% 1fr;align-items:center;padding:22px 1%;background:radial-gradient(#d8e1df .8px,transparent .9px) 0 0/14px 14px}
+.node{padding:16px 2px;text-align:center;border:2px solid var(--line);border-radius:13px}
+.node[aria-pressed=true]{border-color:var(--green);box-shadow:0 0 0 4px #d8f1e7}
+.node b{font-size:21px}
+.node strong{display:block;font:700 24px/1.6 monospace}
+.status{display:inline-block;color:var(--green);background:#e5f5ed;border-radius:20px;padding:1px 10px;font-size:13px}
+.dirty{background:#ffefda;color:var(--gold)}
+.link{text-align:center;font:700 13px monospace;color:var(--mute)}
+.link:after{display:block;content:"";border-top:2px dashed var(--line);margin-top:4px}
+.link.on:after{border-top:3px solid currentColor}
+.link.write{color:var(--gold)}
+.link.ack{color:var(--green)}
+.note{background:#15383b;color:#fff;border-radius:10px;padding:12px 18px;display:flex;align-items:center;gap:16px}
+.note b{white-space:nowrap;color:#91e4c9}
+.read{margin-top:22px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:12px}
+article{padding:16px 20px;border-radius:12px;background:#eef7f3}
+article+article{background:#f1f3f7}
+article b{display:block;font-size:19px;margin:4px 0}
+article p{font-size:15px}
+.callout{padding:0 8px}
+.callout p{margin:8px 0 16px}
+footer{margin-top:26px;padding-top:16px;border-top:1px solid var(--line)}
+code{font:600 .96em monospace;overflow-wrap:anywhere}
+@media(max-width:680px){
+header small{font-size:11px}
+body{font-size:15px}
+.pair{grid-template-columns:1fr}
+.controls{justify-content:space-between;width:100%}
+.controls button{padding:5px 8px}
+.track button{font-size:12px}
+.scene{grid-template-columns:1fr 13% 1fr 13% 1fr;padding:16px 0}
+.node b,.node strong{font-size:16px}
+.status{font-size:11px;padding:2px 4px}
+.link{font-size:10px}
+.note{display:block;padding:9px 12px}
+.note b{display:block}
+}
+</style>
+<main>
+<header><span class="brand"><svg width="29" height="25" aria-hidden="true" viewBox="0 0 29 25" fill="#006b5d"><rect width="21" height="6" rx="2"/><rect x="4" y="9" width="21" height="6" rx="2"/><rect x="8" y="18" width="21" height="6" rx="2"/></svg>Mini-3FS</span><small>分布式存储实验室 · 副本一致性</small></header>
+<h1><span>CRAQ</span>　写到一半，读哪个版本？</h1>
+<p>同一份数据从 v1 更新到 v2。先看链尾刚提交的瞬间，点选任意副本，比较两种协议如何处理同一次读取。</p>
+<section class="lab" aria-label="三副本交互实验">
+<div class="bar">
+<h2>写入与确认　<small id="step" class="step"></small></h2>
+<div class="controls"><button id="reset">回到起点</button><button id="prev">上一步</button><button id="next" class="primary">下一步</button><button id="play">自动重播</button></div>
+</div>
+<nav class="track" aria-label="跳至指定时刻"></nav>
+<div class="scene" aria-label="选择读取节点">
+<button class="node"></button><span class="link"></span><button class="node"></button><span class="link"></span><button class="node"></button>
+</div>
+<p class="hint">节点内显示保留的版本。Clean 表示最新版本已获确认，Dirty 表示本地仍在等待确认。</p>
+<div class="note" style="margin-top:12px" aria-live="polite"><b id="eventName"></b><span id="reason"></span></div>
+<div class="bar read"><h2 id="probe"></h2><span class="hint">点上方 A、B、C 切换读请求</span></div>
+<div class="pair" aria-live="polite">
+<article><small>经典 CRAQ · 强一致读</small><b id="classic"></b><p id="how"></p></article>
+<article><small>DeepSeek 3FS · 普通读</small><b id="fs"></b><p id="why"></p></article>
+</div>
+</section>
+<section class="callout">
+<h2>为什么不能一直读本地的旧版本？</h2>
+<p>设 C 已经返回 v2，随后另一位客户端才开始读 B。如果 B 直接返回 v1，两次有明确先后关系的读取就会发生版本倒退。反过来，在 C 收到写入之前，B 又不能擅自把 v2 当作已提交版本。</p>
+<button id="compare">对照实验 · 从 B 等待提交开始</button>
+<p>点上面的按钮，再按一次“下一步”。观察 B 的本地版本和 Dirty 标记都没变，经典 CRAQ 的读取结果却变了。关键在于 C 已经提交了新版本，B 可以根据 C 返回的版本号，从本地取出对应数据。确认消息仍沿 C → B → A 返回。</p>
+<h2>读负载分散到了哪里？</h2>
+<p>经典链式复制把强一致读取集中在链尾。CRAQ（Chain Replication with Apportioned Queries）允许各节点在最新版本为 Clean 时直接读本地。写入越密集，读请求越容易遇到 Dirty，查询版本的额外开销也就越值得测量。</p>
+<p class="hint">模型范围　固定三副本、单个对象、一次写入。每一步冻结消息传递，读请求在本步内完成。图中版本为教学抽象，未模拟并发多写、链重配置或跨块原子性。3FS 仅展示默认检查版本的路径，不启用允许读取未提交数据的选项。</p>
+</section>
+<footer><b>原文与实现</b><a href="https://www.usenix.org/legacy/event/usenix09/tech/full_papers/terrace/terrace.pdf#page=4">CRAQ 论文 ↗</a><a href="https://github.com/deepseek-ai/3FS/blob/e23f2af4a0c39a4270888737a35a7327a5e59a5d/docs/design_notes.md#L151-L173">3FS 协议说明 ↗</a><a href="https://github.com/deepseek-ai/3FS/blob/e23f2af4a0c39a4270888737a35a7327a5e59a5d/src/storage/store/ChunkReplica.cc#L55-L66">ChunkReplica.cc ↗</a></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id)
+const frames=[
+ ['初始','三个副本都已提交 v1，读任一节点都可直接返回。'],
+ ['A 接收','写请求到达链头 A。A 保留 v1，暂存 v2，准备转发给 B。'],
+ ['B 接收','B 收到 v2，但链尾 C 还只有 v1。此时 A 和 B 都在等待确认。'],
+ ['C 提交','C 收到并提交 v2。A、B 还没收到确认，无法仅凭本地状态判断 v2 是否已提交。'],
+ ['B 确认','C 的确认到达 B。B 将 v2 标为已提交，回收 v1，并继续向 A 发送确认。'],
+ ['A 确认','A 收到 B 的确认。整条链都已确认 v2，本轮写入完成。']
+]
+const nodes=document.querySelectorAll('.node'),links=document.querySelectorAll('.link')
+let t=3,reader=1,timer
+const buttons=frames.map(([name],i)=>{
+ const b=document.createElement('button')
+ b.textContent=name
+ b.onclick=()=>jump(i)
+ document.querySelector('.track').append(b)
+ return b
+})
+function state(step,i){
+ if(step<i+1)return 'v1'
+ if(step>=5-i)return 'v2'
+ return 'Dirty'
+}
+function render(){
+ $('step').textContent='步骤 '+t+' / 5'
+ $('prev').disabled=t===0
+ $('next').disabled=t===5
+ buttons.forEach((b,i)=>{
+  b.classList.toggle('past',i<t)
+  b.setAttribute('aria-current',i===t?'step':'false')
+ })
+ nodes.forEach((b,i)=>{
+  const v=state(t,i),dirty=v==='Dirty'
+  b.setAttribute('aria-pressed',i===reader)
+  b.innerHTML='<b>'+['A 链头','B 中继','C 链尾'][i]+'</b><strong>'+(dirty?'v1 · v2':v)+'</strong><span class="status '+(dirty?'dirty':'')+'">'+(dirty?'Dirty':'Clean')+'</span>'
+ })
+ links.forEach((el,i)=>{
+  const write=t===2+i,ack=t===5-i
+  el.textContent=write?'v2 →':ack?'← ACK':''
+  el.className='link'+(write?' on write':ack?' on ack':'')
+ })
+ $('eventName').textContent=frames[t][0]
+ $('reason').textContent=frames[t][1]
+ const n='ABC'[reader],v=state(t,reader),dirty=v==='Dirty',current=state(t,2)
+ $('probe').textContent='此刻读取副本 '+n
+ $('classic').textContent='返回 '+current
+ $('how').textContent=dirty?n+' 向 C 查询已提交版本号。C 只回复版本号 '+current+'，'+n+' 从本地取出对应数据返回。':n+' 的最新版本已确认，直接返回本地数据，无需额外查询。'
+ $('fs').textContent=dirty?'kChunkNotCommit':'返回 '+v
+ $('why').textContent=dirty?'更新版本与本地提交版本不一致。本次不返回数据，客户端可稍后重试。':'本地更新版本与提交版本一致，普通读可直接取得 '+v+'。'
+}
+function stop(){
+ clearInterval(timer)
+ timer=null
+ $('play').textContent='自动重播'
+}
+function jump(i){stop();t=i;render()}
+nodes.forEach((b,i)=>b.onclick=()=>{reader=i;jump(t)})
+$('reset').onclick=()=>jump(0)
+$('prev').onclick=()=>jump(t-1)
+$('next').onclick=()=>jump(t+1)
+$('compare').onclick=()=>{reader=1;jump(2);document.querySelector('.lab').scrollIntoView()}
+$('play').onclick=()=>{
+ if(timer){stop();return}
+ jump(0)
+ $('play').textContent='暂停播放'
+ timer=setInterval(()=>{t++;render();if(t===5)stop()},2600)
+}
+for(let s=0;s<=5;s++){
+ const tail=state(s,2)
+ console.assert(tail===(s<3?'v1':'v2') && [0,1].every(i=>['Dirty',tail].includes(state(s,i))))
+}
+render()
+</script>
+</html>
