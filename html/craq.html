@@ -50,6 +50,12 @@ article b{display:block;font-size:19px;margin:4px 0}
 article p{font-size:15px}
 .callout{padding:0 8px}
 .callout p{margin:8px 0 16px}
+.quiz{margin-top:24px}
+.quiz article{margin-top:14px}
+.quiz h3{font-size:17px;margin:0 0 8px}
+.quiz p{margin:6px 0}
+summary{cursor:pointer;color:var(--green);font-weight:700;padding:8px 0}
+summary:focus-visible{outline:2px solid currentColor}
 footer{margin-top:26px;padding-top:16px;border-top:1px solid var(--line)}
 code{font:600 .96em monospace;overflow-wrap:anywhere}
 @media(max-width:680px){
@@ -94,8 +100,53 @@ body{font-size:15px}
 <button id="compare">对照实验 · 从 B 等待提交开始</button>
 <p>点上面的按钮，再按一次“下一步”。观察 B 的本地版本和 Dirty 标记都没变，经典 CRAQ 的读取结果却变了。关键在于 C 已经提交了新版本，B 可以根据 C 返回的版本号，从本地取出对应数据。确认消息仍沿 C → B → A 返回。</p>
 <h2>读负载分散到了哪里？</h2>
-<p>经典链式复制把强一致读取集中在链尾。CRAQ（Chain Replication with Apportioned Queries）允许各节点在最新版本为 Clean 时直接读本地。写入越密集，读请求越容易遇到 Dirty，查询版本的额外开销也就越值得测量。</p>
+<p>固定链 A → B → C，要求单对象强一致读。假设客户端知道路由，三台机器都健康。三种读法把成本放在了不同位置。</p>
+<p><strong>经典链式复制。</strong>客户端直接读 C，一次往返就能拿到数据。所有读流量都占用 C 的带宽，A、B 的空闲读带宽无法分担。读量小、链尾有余量时，这条路径简单且容易估算。</p>
+<p><strong>经典 CRAQ。</strong>Clean 时读任一副本只需一次往返。Dirty 时，接收请求的副本还要和 C 往返一次，只取版本号，数据仍由本地返回。这样能分散大对象的传输压力，代价是副本需要保留尚有可能被读取的旧版本，且热点频繁更新时，查询会增加尾延迟。</p>
+<p><strong>3FS 普通读。</strong>当更新版本与提交版本不一致时，本页对应的读路径直接返回状态码，省去副本向链尾查询的步骤。客户端要决定何时重试。若确认很慢，密集重试反而会加重排队。应同时观察每次成功读取的尝试次数和 P99 延迟。</p>
+<p><strong>算一笔账。</strong>假设每秒读取 900 个 1 MiB 对象，均匀分配给三个副本，A、B 各有 10% 的读取遇到 Dirty。只算响应数据，经典链式复制由 C 发出 900 MiB/s。经典 CRAQ 中 C 发出 300 MiB/s，另外处理 2 × 300 × 10% = 60 次版本查询每秒。这里只估算流量，无法由此推出吞吐提升三倍。</p>
 <p class="hint">模型范围　固定三副本、单个对象、一次写入。每一步冻结消息传递，读请求在本步内完成。图中版本为教学抽象，未模拟并发多写、链重配置或跨块原子性。3FS 仅展示默认检查版本的路径，不启用允许读取未提交数据的选项。</p>
+</section>
+<section class="quiz" aria-labelledby="quiz-title">
+<h2 id="quiz-title">模拟面试 · 30 分</h2>
+<p>先口述结论和依据，再展开评分。每题满分 10 分。</p>
+<article>
+<h3>01　读 B 为什么还要问 C？</h3>
+<p>经典 CRAQ 中，B 同时有 v1 和 v2。请在一分钟内说明 Dirty 的含义、查询内容和数据来源。</p>
+<p>追问　如果只保存最新的 v2，哪一步会出问题？</p>
+<details><summary>查看参考答案与得分点</summary>
+<p>3 分 · B 收到了更新，尚未收到确认。只看本地无法知道 C 是否已提交 v2。</p>
+<p>3 分 · B 向 C 查询已提交版本号，C 返回版本号，B 从本地返回对应数据。</p>
+<p>4 分 · 在“B 接收”时，C 仍会答 v1。若 B 提前丢弃 v1，就无法用本地数据完成这次读取。</p>
+<p>常见误区　把版本查询说成由 C 回传整个对象，漏掉了分散读带宽的原因。</p>
+</details>
+</article>
+<article>
+<h3>02　同一副本连续两次读取，结果会变吗？</h3>
+<p>选中 B，在“B 接收”和“C 提交”各读一次。假设两次读取都在各自步骤内完成。先预测两种协议各自的结果，再操作验证。</p>
+<p>追问　若另一客户端已从 C 读到 v2，之后才发起对 B 的读取，B 能否直接返回 v1？</p>
+<details><summary>查看参考答案与得分点</summary>
+<p>4 分 · 经典 CRAQ 依次返回 v1、v2。B 本地状态相同，但 C 回复的已提交版本号变了。</p>
+<p>3 分 · 3FS 普通读两次都返回 kChunkNotCommit。到“B 确认”时再读 B 才直接返回 v2。</p>
+<p>3 分 · 不能。没有后续写入，且两次读取不重叠，先看到 v2 再看到 v1 会违反线性一致性。</p>
+<p>常见误区　把 B 尚未收到确认等同于 C 尚未提交。</p>
+</details>
+</article>
+<article>
+<h3>03　读流量不变，热点频繁更新后还选 CRAQ 吗？</h3>
+<p>沿用上面的 900 次读/秒。A、B 各自的 Dirty 命中比例升到 80%。对象大小和读分布不变，业务最关注 P99。你会如何选型？</p>
+<p>追问　如果链尾的可用出站带宽只有 600 MiB/s，你会修改建议吗？</p>
+<details><summary>查看参考答案与得分点</summary>
+<p>3 分 · C 每秒收到 2 × 300 × 80% = 480 次版本查询。它仍只承担约 300 MiB/s 的对象响应，另有控制消息。</p>
+<p>4 分 · 链尾带宽足够时，可实测集中读能否减少额外往返。若只有 600 MiB/s，集中读需要的 900 MiB/s 已超过上限，应优先评估分散读。其他方案若能满足强一致和带宽约束并给出依据，也可得分。</p>
+<p>3 分 · 固定到达率、对象大小和更新序列，对照各方案的成功吞吐、P99、链尾带宽及查询或重试次数。计时覆盖重试，单列失败率。</p>
+<p>常见误区　用平均查询次数直接推断 P99，或把版本查询算成完整对象传输。</p>
+</details>
+</article>
+</section>
+<section class="callout">
+<h2>迁移到 KV Cache</h2>
+<p>假设每个前缀块写完才发布，同一个键对应的数据永不覆盖。已发布块的读取可以省去原地更新时的版本选择。但淘汰仍可能让旧地址指向新块。读者需要在传输期间保护这块空间，或校验身份和代次后才接受结果。若校验失败，可以按未命中重新计算。</p>
 </section>
 <footer><b>原文与实现</b><a href="https://www.usenix.org/legacy/event/usenix09/tech/full_papers/terrace/terrace.pdf#page=4">CRAQ 论文 ↗</a><a href="https://github.com/deepseek-ai/3FS/blob/e23f2af4a0c39a4270888737a35a7327a5e59a5d/docs/design_notes.md#L151-L173">3FS 协议说明 ↗</a><a href="https://github.com/deepseek-ai/3FS/blob/e23f2af4a0c39a4270888737a35a7327a5e59a5d/src/storage/store/ChunkReplica.cc#L55-L66">ChunkReplica.cc ↗</a></footer>
 </main>
